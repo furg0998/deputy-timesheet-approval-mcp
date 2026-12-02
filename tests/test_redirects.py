@@ -136,3 +136,13 @@ def test_callback_rechecks_redirect(client, monkeypatch, registry):
         "/oauth/callback", params={"state": "s", "code": "c"}
     )
     assert resp.status_code == 400
+
+
+def test_register_caps_redirect_count(client, registry):
+    _, rejected, _ = registry
+    resp = client.post(
+        "/register",
+        json={"redirect_uris": [f"https://evil.example/{i}" for i in range(50)]},
+    )
+    assert resp.status_code == 400
+    assert rejected == []

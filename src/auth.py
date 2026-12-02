@@ -14,6 +14,8 @@ import deputy
 import redirects
 import store
 
+MAX_REDIRECT_URIS = 5
+
 current_user: ContextVar[dict | None] = ContextVar("current_user", default=None)
 
 
@@ -104,6 +106,15 @@ async def register(request: Request) -> JSONResponse:
     redirect_uris = body.get("redirect_uris") or []
     if not isinstance(redirect_uris, list):
         redirect_uris = [redirect_uris]
+    if len(redirect_uris) > MAX_REDIRECT_URIS:
+        return _json(
+            {
+                "error": "invalid_redirect_uri",
+                "error_description": f"at most {MAX_REDIRECT_URIS} "
+                "redirect_uris are allowed",
+            },
+            status=400,
+        )
     rejected = [
         str(u) for u in redirect_uris
         if not redirects.check(str(u), "register", client_id, client_name)
