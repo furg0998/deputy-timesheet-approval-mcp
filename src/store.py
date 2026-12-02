@@ -351,6 +351,15 @@ def record_rejected_redirect(
     uri: str, source: str, client_id: str = "", client_name: str = ""
 ) -> None:
     now = int(time.time())
+    try:
+        _record_rejected_redirect(uri, source, client_id, client_name, now)
+    except _t().meta.client.exceptions.ConditionalCheckFailedException:
+        pass  # approved meanwhile; leave the approval untouched
+
+
+def _record_rejected_redirect(
+    uri: str, source: str, client_id: str, client_name: str, now: int
+) -> None:
     _t().update_item(
         Key={"pk": _redirect_pk(uri), "sk": "ENTRY"},
         UpdateExpression=(
@@ -370,6 +379,7 @@ def record_rejected_redirect(
             ":ttl": now + REJECTED_REDIRECT_TTL,
             ":one": 1,
         },
+        ConditionExpression="attribute_not_exists(#status) OR #status = :rejected",
     )
 
 
