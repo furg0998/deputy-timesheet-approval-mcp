@@ -166,6 +166,26 @@ Point any MCP client that supports remote servers + OAuth at
 discover auth via `/.well-known/oauth-protected-resource`, register
 dynamically, and open a Deputy login.
 
+### Allowed client redirect URIs
+
+`/register` and `/authorize` only send auth codes to redirect URIs that are:
+
+- a well-known AI client callback (`KNOWN_REDIRECT_URIS` in
+  `src/redirects.py`: Claude.ai/Desktop, ChatGPT, VS Code/Copilot, Cursor),
+- a loopback address on any port (`http://localhost`, `127.0.0.1`, `[::1]`),
+  used by Claude Code and other CLI/desktop clients, or
+- approved in the DynamoDB redirect registry.
+
+Anything else gets a 400 and is recorded in the registry (with hit count,
+client name and last seen time; rejected entries expire after 90 days).
+Review and approve them with AWS credentials for the deployed account:
+
+```bash
+python scripts/redirect_registry.py list --status rejected
+python scripts/redirect_registry.py approve 'https://example.com/callback' --note "Devin"
+python scripts/redirect_registry.py revoke 'https://example.com/callback'
+```
+
 ## Weekly approval flow
 
 1. `get_approval_queue` (defaults to last 14 days) - the agent shows each

@@ -11,6 +11,7 @@ from starlette.responses import JSONResponse, PlainTextResponse, RedirectRespons
 
 import config
 import deputy
+import redirects
 import store
 
 current_user: ContextVar[dict | None] = ContextVar("current_user", default=None)
@@ -96,11 +97,32 @@ async def register(request: Request) -> JSONResponse:
         body = await request.json()
     except Exception:
         body = {}
+    if not isinstance(body, dict):
+        body = {}
+    client_id = f"mcp-{secrets.token_urlsafe(16)}"
+    client_name = str(body.get("client_name") or "mcp-client")
+    redirect_uris = body.get("redirect_uris") or []
+    if not isinstance(redirect_uris, list):
+        redirect_uris = [redirect_uris]
+    rejected = [
+        str(u) for u in redirect_uris
+        if not redirects.check(str(u), "register", client_id, client_name)
+    ]
+    if rejected:
+        return _json(
+            {
+                "error": "invalid_redirect_uri",
+                "error_description": "redirect_uri not on this server's "
+                f"allowlist: {', '.join(rejected)}. The request has been "
+                "logged for review.",
+            },
+            status=400,
+        )
     return _json(
         {
-            "client_id": f"mcp-{secrets.token_urlsafe(16)}",
-            "client_name": body.get("client_name", "mcp-client"),
-            "redirect_uris": body.get("redirect_uris", []),
+            "client_id": client_id,
+            "client_name": client_name,
+            "redirect_uris": redirect_uris,
             "grant_types": ["authorization_code", "refresh_token"],
             "response_types": ["code"],
             "token_endpoint_auth_method": "none",
@@ -132,6 +154,15 @@ async def authorize(request: Request):
             {
                 "error": "invalid_request",
                 "error_description": "PKCE code_challenge is required",
+            },
+            status=400,
+        )
+    if not redirects.check(redirect_uri, "authorize", q.get("client_id", "")):
+        return _json(
+            {
+                "error": "invalid_request",
+                "error_description": "redirect_uri is not on this server's "
+                "allowlist. The request has been logged for review.",
             },
             status=400,
         )
