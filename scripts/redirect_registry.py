@@ -19,6 +19,12 @@ import redirects  # noqa: E402
 import store  # noqa: E402
 
 
+def _safe(value) -> str:
+    """Escape control characters so untrusted values can't forge output."""
+    text = "" if value is None else str(value)
+    return text.encode("unicode_escape").decode("ascii")
+
+
 def _when(ts) -> str:
     if not ts:
         return "-"
@@ -43,11 +49,12 @@ def main() -> int:
             print("No entries.")
         for e in entries:
             print(
-                f"[{e.get('status')}] {e.get('uri')}\n"
+                f"[{_safe(e.get('status'))}] {_safe(e.get('uri'))}\n"
                 f"    hits={e.get('hits', 0)} first={_when(e.get('first_seen'))}"
-                f" last={_when(e.get('last_seen'))} via={e.get('last_source', '-')}"
-                f" client={e.get('last_client_name') or e.get('last_client_id') or '-'}"
-                + (f" note={e['note']}" if e.get("note") else "")
+                f" last={_when(e.get('last_seen'))}"
+                f" via={_safe(e.get('last_source', '-'))}"
+                f" client={_safe(e.get('last_client_name') or e.get('last_client_id') or '-')}"
+                + (f" note={_safe(e['note'])}" if e.get("note") else "")
             )
         return 0
 
