@@ -11,6 +11,7 @@ Uses TABLE_NAME (default deputy-mcp) and AWS_REGION (default ap-southeast-2).
 
 import argparse
 import sys
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -22,7 +23,12 @@ import store  # noqa: E402
 def _safe(value) -> str:
     """Escape control characters so untrusted values can't forge output."""
     text = "" if value is None else str(value)
-    return text.encode("unicode_escape").decode("ascii")
+    return "".join(
+        c.encode("unicode_escape").decode("ascii")
+        if unicodedata.category(c).startswith("C") or c == "\\"
+        else c
+        for c in text
+    )
 
 
 def _when(ts) -> str:
