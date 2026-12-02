@@ -200,6 +200,11 @@ async def oauth_callback(request: Request):
             "Invalid or expired OAuth state. Please start login again.",
             status_code=400,
         )
+    if not redirects.is_allowed(session.get("redirect_uri", "")):
+        return PlainTextResponse(
+            "This client's redirect URI is no longer allowed.",
+            status_code=400,
+        )
     tokens = await deputy.exchange_code(
         q["code"], f"{config.ISSUER_URL}/oauth/callback"
     )

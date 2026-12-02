@@ -123,3 +123,16 @@ def test_register_accepts_loopback(client, registry):
     )
     assert resp.status_code == 201
     assert resp.json()["redirect_uris"] == ["http://localhost:5555/callback"]
+
+
+def test_callback_rechecks_redirect(client, monkeypatch, registry):
+    monkeypatch.setattr(
+        store,
+        "pop_auth_session",
+        lambda sid: {"redirect_uri": "https://revoked.example/cb", "code_challenge": "abc"},
+    )
+    app = Starlette(routes=[Route("/oauth/callback", auth.oauth_callback)])
+    resp = TestClient(app, follow_redirects=False).get(
+        "/oauth/callback", params={"state": "s", "code": "c"}
+    )
+    assert resp.status_code == 400
