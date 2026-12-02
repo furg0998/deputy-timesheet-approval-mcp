@@ -1,3 +1,4 @@
+import hashlib
 import json
 import time
 import uuid
@@ -5,7 +6,7 @@ from decimal import Decimal
 from typing import Any
 
 import boto3
-from boto3.dynamodb.conditions import Key
+from boto3.dynamodb.conditions import Attr, Key
 
 import config
 
@@ -330,3 +331,91 @@ def get_refresh_token(token_hash: str) -> dict | None:
 
 def delete_refresh_token(token_hash: str) -> None:
     _delete(f"RTOK#{token_hash}", "TOK")
+
+
+# --- Redirect URI registry (rejected / approved MCP client callbacks) ---
+
+REJECTED_REDIRECT_TTL = 60 * 60 * 24 * 90
+
+
+def _redirect_pk(uri: str) -> str:
+    return f"REDIRECT#{hashlib.sha256(uri.encode()).hexdigest()[:32]}"
+
+
+def is_redirect_approved(uri: str) -> bool:
+    item = _get(_redirect_pk(uri), "ENTRY")
+    return bool(item) and item.get("status") == "approved" and item.get("uri") == uri
+
+
+def record_rejected_redirect(
+    uri: str, source: str, client_id: str = "", client_name: str = ""
+) -> None:
+    now = int(time.time())
+    try:
+        _record_rejected_redirect(uri, source, client_id, client_name, now)
+    except _t().meta.client.exceptions.ConditionalCheckFailedException:
+        pass  # approved meanwhile; leave the approval untouched
+
+
+def _record_rejected_redirect(
+    uri: str, source: str, client_id: str, client_name: str, now: int
+) -> None:
+    _t().update_item(
+        Key={"pk": _redirect_pk(uri), "sk": "ENTRY"},
+        UpdateExpression=(
+            "SET #uri = :uri, #status = if_not_exists(#status, :rejected),"
+            " first_seen = if_not_exists(first_seen, :now), last_seen = :now,"
+            " last_source = :source, last_client_id = :cid,"
+            " last_client_name = :cname, #ttl = :ttl ADD hits :one"
+        ),
+        ExpressionAttributeNames={"#uri": "uri", "#status": "status", "#ttl": "ttl"},
+        ExpressionAttributeValues={
+            ":uri": uri,
+            ":rejected": "rejected",
+            ":now": now,
+            ":source": source,
+            ":cid": client_id[:200],
+            ":cname": client_name[:200],
+            ":ttl": now + REJECTED_REDIRECT_TTL,
+            ":one": 1,
+        },
+        ConditionExpression="attribute_not_exists(#status) OR #status = :rejected",
+    )
+
+
+def set_redirect_status(uri: str, status: str, note: str = "") -> None:
+    if status not in ("approved", "rejected"):
+        raise ValueError("status must be 'approved' or 'rejected'")
+    now = int(time.time())
+    names = {"#uri": "uri", "#status": "status", "#ttl": "ttl", "#note": "note"}
+    values = {":uri": uri, ":status": status, ":now": now, ":note": note}
+    expr = "SET #uri = :uri, #status = :status, reviewed_at = :now, #note = :note"
+    if status == "approved":
+        expr += " REMOVE #ttl"
+    else:
+        expr += ", #ttl = :ttl"
+        values[":ttl"] = now + REJECTED_REDIRECT_TTL
+    _t().update_item(
+        Key={"pk": _redirect_pk(uri), "sk": "ENTRY"},
+        UpdateExpression=expr,
+        ExpressionAttributeNames=names,
+        ExpressionAttributeValues=values,
+    )
+
+
+def list_redirect_registry(status: str | None = None) -> list[dict]:
+    filt = Attr("pk").begins_with("REDIRECT#") & Attr("sk").eq("ENTRY")
+    if status:
+        filt = filt & Attr("status").eq(status)
+    items, kwargs = [], {"FilterExpression": filt}
+    while True:
+        resp = _t().scan(**kwargs)
+        items.extend(resp.get("Items", []))
+        if "LastEvaluatedKey" not in resp:
+            break
+        kwargs["ExclusiveStartKey"] = resp["LastEvaluatedKey"]
+    return sorted(
+        (_public(i) for i in items),
+        key=lambda i: i.get("last_seen") or 0,
+        reverse=True,
+    )
