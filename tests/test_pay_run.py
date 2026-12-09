@@ -238,3 +238,24 @@ def test_earlier_bonus_runs_join_their_period(env):
     out = run(mcp_server.compare_pay_runs())
     assert out["compared_periods"] == 1
     assert out["last_period_totals"]["gross"] == 840
+
+
+def test_compare_snaps_unaligned_bonus_to_its_period(env):
+    env.advice = [
+        _advice("a", "Cahill, Helen", "2026-12-03", 200, 0, 24, 60),
+        _advice("a", "Cahill, Helen", "2026-11-29", 640, 20, 77, 50),
+    ]
+    out = run(mcp_server.compare_pay_runs())
+    assert out["period"] == {"start": "2026-11-30", "end": "2026-12-06"}
+    assert out["totals"]["gross"] == 200
+    assert out["last_period_totals"]["gross"] == 640
+
+
+def test_latest_pay_sets_rate_regardless_of_list_order():
+    pays = payroll.pays_by_period([
+        {**_advice("a", "H", "2026-11-29", 640, 20, rate=33),
+         "PaymentDate": "2026-11-30T00:00:00"},
+        {**_advice("a", "H", "2026-11-29", 200, 0, rate=32),
+         "PaymentDate": "2026-11-26T00:00:00"},
+    ])
+    assert pays["2026-11-29"]["a"]["hourly_rate"] == 33

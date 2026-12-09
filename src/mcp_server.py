@@ -818,7 +818,7 @@ def _split(pays: dict, start: date, end: date, periods: int):
         [pays[k] for k in sorted(k for k in pays if lo <= k <= hi)])
     n = (end - start).days + 1
     earlier: dict[int, list] = {}
-    for k in (k for k in pays if k < lo):
+    for k in sorted(k for k in pays if k < lo):
         ago = ((start - date.fromisoformat(k)).days - 1) // n
         earlier.setdefault(ago, []).append(pays[k])
     past = [payroll.combine_pays(earlier[i]) for i in sorted(earlier)]
@@ -923,7 +923,8 @@ async def compare_pay_runs(period_end: str | None = None, periods: int = 6) -> d
     processed = sorted(k for k in pays if k <= end.isoformat())
     if not processed:
         return {"error": f"No processed pays in MYOB up to {end.isoformat()}"}
-    start, end = payroll.period_bounds(settings, date.fromisoformat(processed[-1]))
+    start, end = payroll.period_bounds(
+        settings, payroll.period_end_containing(settings, date.fromisoformat(processed[-1])))
     current, past = _split(pays, start, end, periods)
     return {
         "period": {"start": start.isoformat(), "end": end.isoformat()},

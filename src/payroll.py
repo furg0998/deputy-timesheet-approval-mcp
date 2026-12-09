@@ -168,6 +168,11 @@ def latest_period_end(settings: dict, today: date) -> date:
     return ref + timedelta(days=((today - ref).days // n) * n)
 
 
+def period_end_containing(settings: dict, day: date) -> date:
+    end = latest_period_end(settings, day)
+    return end if end == day else end + timedelta(days=period_days(settings))
+
+
 def period_bounds(settings: dict, period_end: date) -> tuple[date, date]:
     return period_end - timedelta(days=period_days(settings) - 1), period_end
 
@@ -237,7 +242,7 @@ def pays_by_period(advice: list[dict]) -> dict[str, dict[str, dict]]:
     """Group MYOB pay advice into {period_end: {employee_uid: pay}}; several
     pays for one employee and period (e.g. a bonus run) are summed."""
     out: dict[str, dict[str, dict]] = {}
-    for a in advice:
+    for a in sorted(advice, key=lambda a: _day(a.get("PaymentDate"))):
         emp = a.get("Employee") or {}
         uid, end = emp.get("UID"), _day(a.get("PayPeriodEndDate"))
         if not uid or not end:
