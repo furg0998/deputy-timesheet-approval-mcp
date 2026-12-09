@@ -657,10 +657,15 @@ async def select_myob_company_file(
     password are only needed if the company file has its own sign-in
     (most online files don't); they are stored encoded for MYOB calls."""
     user_id = _user()["user_id"]
-    files = await _myob().company_files()
+    client = _myob()
+    try:
+        files = await client.company_files()
+    except myob.MyobError:
+        files = []
     match = next((f for f in files if f.get("Id") == company_file_id), None)
-    if not match:
+    if not match and company_file_id != client.conn.get("company_file_id"):
         raise myob.MyobError(f"Company file {company_file_id} not found")
+    match = match or {"Name": client.conn.get("company_file_name")}
     data = {
         "company_file_id": company_file_id,
         "company_file_name": match.get("Name"),
@@ -809,11 +814,14 @@ async def _pays(start: date, end: date, periods: int, settings: dict):
 def _split(pays: dict, start: date, end: date, periods: int):
     """(this period's pays, earlier periods newest first)."""
     lo, hi = start.isoformat(), end.isoformat()
-    current: dict[str, dict] = {}
-    for key in sorted(k for k in pays if lo <= k <= hi):
-        for uid, p in pays[key].items():
-            current[uid] = p
-    past = [pays[k] for k in sorted((k for k in pays if k < lo), reverse=True)]
+    current = payroll.combine_pays(
+        [pays[k] for k in sorted(k for k in pays if lo <= k <= hi)])
+    n = (end - start).days + 1
+    earlier: dict[int, list] = {}
+    for k in (k for k in pays if k < lo):
+        ago = ((start - date.fromisoformat(k)).days - 1) // n
+        earlier.setdefault(ago, []).append(pays[k])
+    past = [payroll.combine_pays(earlier[i]) for i in sorted(earlier)]
     return current, past[:periods]
 
 

@@ -4,13 +4,19 @@ stored pay profiles. No network or storage access, so it is unit-testable."""
 import re
 import secrets
 import time
+import unicodedata
+from collections import Counter
 from datetime import date, timedelta
 
 PAY_TYPES = ("salaried", "hourly", "casual")
 
 
 def name_tokens(name: str | None) -> frozenset[str]:
-    return frozenset(re.findall(r"[a-z0-9']+", (name or "").casefold()))
+    """Lower-case name words with accents removed (Lê -> le, O'Brien kept
+    whole); non-Latin letters are kept as they are."""
+    text = unicodedata.normalize("NFKD", (name or "").casefold())
+    text = "".join(c for c in text if not unicodedata.combining(c))
+    return frozenset(re.findall(r"[^\W_]+(?:'[^\W_]+)*", text))
 
 
 def match_deputy_ids(
@@ -18,7 +24,8 @@ def match_deputy_ids(
 ) -> dict[str, int]:
     """Map MYOB employee UID -> Deputy employee id by name. MYOB may store
     "Last, First" so names compare as token sets; a unique match where one
-    name extends the other (e.g. a middle name) is also accepted."""
+    name extends the other (e.g. a middle name) is also accepted. A Deputy
+    employee matched by several MYOB cards is left unlinked."""
     deputy = [
         (int(e["Id"]), name_tokens(e.get("DisplayName")
                                    or f"{e.get('FirstName', '')} {e.get('LastName', '')}"))
@@ -35,7 +42,8 @@ def match_deputy_ids(
         found = exact if len(exact) == 1 else loose
         if len(found) == 1:
             out[uid] = found[0]
-    return out
+    claims = Counter(out.values())
+    return {uid: i for uid, i in out.items() if claims[i] == 1}
 
 
 def _wage(details: dict) -> dict:
@@ -187,7 +195,7 @@ def deputy_summary(timesheets: list[dict], name_of) -> dict[int, dict]:
             s["leave_hours"] += hours
         if t.get("IsInProgress"):
             s["in_progress_ids"].append(t["Id"])
-        elif not t.get("TimeApproved"):
+        elif not t.get("TimeApproved") or t.get("PayRuleApproved") is False:
             s["unapproved_ids"].append(t["Id"])
         elif not t.get("Exported"):
             s["not_exported_ids"].append(t["Id"])
@@ -259,6 +267,30 @@ def pays_by_period(advice: list[dict]) -> dict[str, dict[str, dict]]:
                 c = p["by_category"].setdefault(name, {"hours": 0.0, "amount": 0.0})
                 c["hours"] += hours
                 c["amount"] += amount
+    return out
+
+
+def combine_pays(periods: list[dict[str, dict]]) -> dict[str, dict]:
+    """Sum several pays_by_period buckets per employee (e.g. a midweek
+    bonus run and the regular run in the same pay period)."""
+    out: dict[str, dict] = {}
+    for bucket in periods:
+        for uid, p in bucket.items():
+            if uid not in out:
+                out[uid] = {**p, "by_category": {k: dict(v) for k, v in
+                                                 p["by_category"].items()},
+                            "payment_dates": list(p["payment_dates"])}
+                continue
+            o = out[uid]
+            for f in ("gross", "net", "tax", "super", "hours", "pays"):
+                o[f] += p[f]
+            o["payment_dates"] += p["payment_dates"]
+            o["hourly_rate"] = p["hourly_rate"] or o["hourly_rate"]
+            o["annual_salary"] = p["annual_salary"] or o["annual_salary"]
+            for name, c in p["by_category"].items():
+                oc = o["by_category"].setdefault(name, {"hours": 0.0, "amount": 0.0})
+                oc["hours"] += c["hours"]
+                oc["amount"] += c["amount"]
     return out
 
 

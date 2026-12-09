@@ -208,3 +208,33 @@ def test_pay_run_status_and_ticking(env):
 def test_settings_change_period(env):
     out = run(mcp_server.set_pay_run_settings("fortnightly", "2026-11-29"))
     assert out["current_period"] == {"start": "2026-11-16", "end": "2026-11-29"}
+
+
+def test_time_only_approval_is_still_unapproved():
+    out = payroll.deputy_summary(
+        [_sheet(1, 20, 8, exported=False, PayRuleApproved=False)],
+        lambda t: "Helen")[20]
+    assert out["unapproved_ids"] == [1]
+
+
+def test_compare_sums_midweek_bonus_into_the_period(env):
+    env.advice = [
+        _advice("a", "Cahill, Helen", "2026-11-29", 640, 20, 77, 50),
+        _advice("a", "Cahill, Helen", "2026-11-26", 200, 0, 24, 60),
+        _advice("a", "Cahill, Helen", "2026-11-22", 640, 20, 77, 50),
+    ]
+    out = run(mcp_server.compare_pay_runs())
+    assert out["totals"]["gross"] == 840
+    assert out["totals"]["super"] == 101
+    assert out["compared_periods"] == 1
+
+
+def test_earlier_bonus_runs_join_their_period(env):
+    env.advice = [
+        _advice("a", "Cahill, Helen", "2026-11-29", 640, 20, 77, 50),
+        _advice("a", "Cahill, Helen", "2026-11-22", 640, 20, 77, 50),
+        _advice("a", "Cahill, Helen", "2026-11-19", 200, 0, 24, 60),
+    ]
+    out = run(mcp_server.compare_pay_runs())
+    assert out["compared_periods"] == 1
+    assert out["last_period_totals"]["gross"] == 840
