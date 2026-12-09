@@ -39,7 +39,9 @@ aws cloudformation deploy \
     "ArtifactBucket=${ARTIFACT_BUCKET}" \
     "ArtifactKey=${KEY}" \
     "DeputyClientId=${DEPUTY_CLIENT_ID}" \
-    "DeputyClientSecret=${DEPUTY_CLIENT_SECRET}"
+    "DeputyClientSecret=${DEPUTY_CLIENT_SECRET}" \
+    "MyobClientId=${MYOB_CLIENT_ID:-}" \
+    "MyobClientSecret=${MYOB_CLIENT_SECRET:-}"
 
 aws cloudformation describe-stacks --stack-name "$STACK_NAME" --region "$AWS_REGION" \
   --query "Stacks[0].Outputs" --output table

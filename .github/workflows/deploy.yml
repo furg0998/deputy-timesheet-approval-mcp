@@ -55,7 +55,9 @@ jobs:
               "ArtifactBucket=${{ vars.ARTIFACT_BUCKET }}" \
               "ArtifactKey=${ARTIFACT_KEY}" \
               "DeputyClientId=${{ secrets.DEPUTY_CLIENT_ID }}" \
-              "DeputyClientSecret=${{ secrets.DEPUTY_CLIENT_SECRET }}"
+              "DeputyClientSecret=${{ secrets.DEPUTY_CLIENT_SECRET }}" \
+              "MyobClientId=${{ secrets.MYOB_CLIENT_ID }}" \
+              "MyobClientSecret=${{ secrets.MYOB_CLIENT_SECRET }}"
 
       - name: Show outputs
         run: |

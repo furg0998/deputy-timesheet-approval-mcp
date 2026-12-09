@@ -57,6 +57,35 @@ Dates are interpreted in the business's local time zone, set by the
 | `save_shortcut` / `list_shortcuts` / `run_shortcut` / `delete_shortcut` | Per-user saved multi-step workflows |
 | `save_rule` / `list_rules` / `delete_rule` | Per-user standing instructions for the AI |
 
+### MYOB AccountRight payroll
+
+MYOB is linked to the same account: `connect_myob` returns a
+secure.myob.com login link, and `/myob/callback` stores the MYOB tokens
+(and the company file picked during login) in DynamoDB. The MYOB API has
+no endpoints for processing pay runs, STP lodgement, super or bank
+payments, so those stay in MYOB; these tools only make GET calls to MYOB.
+
+| Tool | Purpose |
+| --- | --- |
+| `connect_myob` / `myob_status` / `disconnect_myob` | Link, check or forget the MYOB connection |
+| `list_myob_company_files` / `select_myob_company_file` | Pick the company file (optional file sign-in for files with their own password) |
+| `list_payroll_employees` | MYOB payroll employees with pay basis, rate/salary, hours, linked Deputy id, notes |
+| `get_pay_profile` / `set_pay_profile` | Per-employee pay type (salaried/hourly/casual), whether a timesheet is expected, usual hours/gross, Deputy link override |
+| `add_pay_note` / `resolve_pay_note` | Standing notes, and one-off reminders for a pay run (e.g. "add $200 bonus") |
+
+Pay type defaults from MYOB's `Wage.PayBasis` (Salary = salaried, no
+timesheet expected) and `EmploymentStatus` (Casual). Deputy employees are
+linked to MYOB employees by name (MYOB's "Last, First" is handled); set
+`deputy_employee_id` with `set_pay_profile` when names differ. Tax file
+numbers and bank details are never returned.
+
+MYOB setup (once): apply for API access at developer.myob.com, then in
+my.MYOB > Developer > Register App use the stack output `MyobRedirectUrl`
+(`https://<api-id>.execute-api.ap-southeast-2.amazonaws.com/myob/callback`)
+and add the key/secret as the `MYOB_CLIENT_ID` / `MYOB_CLIENT_SECRET` repo
+secrets. Scopes default to `sme-company-file sme-contacts-employee
+sme-payroll` (override with the `MYOB_SCOPE` env var).
+
 ### Shortcuts and rules
 
 Each user can save **shortcuts**: a named list of steps that the AI replays
@@ -131,7 +160,9 @@ available and your repo has it enabled, pass the prefix manually:
 Then in GitHub repo settings:
 
 - Variables: `AWS_DEPLOY_ROLE_ARN`, `AWS_REGION`, `ARTIFACT_BUCKET`
-- Secrets: `DEPUTY_CLIENT_ID`, `DEPUTY_CLIENT_SECRET`
+- Secrets: `DEPUTY_CLIENT_ID`, `DEPUTY_CLIENT_SECRET`, and optionally
+  `MYOB_CLIENT_ID`, `MYOB_CLIENT_SECRET` (MYOB tools report "not
+  configured" until these are set)
 
 Also set your Deputy OAuth client's redirect URI to
 `https://<api-id>.execute-api.ap-southeast-2.amazonaws.com/oauth/callback`

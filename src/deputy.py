@@ -233,6 +233,23 @@ class DeputyClient:
         )
         return items if isinstance(items, list) else []
 
+    async def list_employees(self, active_only: bool = True) -> list[dict]:
+        search = (
+            {"s1": {"field": "Active", "data": 1, "type": "eq"}}
+            if active_only else {"s1": {"field": "Id", "data": 0, "type": "gt"}}
+        )
+        result = await self._request(
+            "POST",
+            "/api/v1/resource/Employee/QUERY",
+            {"search": search, "max": 500},
+        )
+        items = (
+            result
+            if isinstance(result, list)
+            else result.get("data", result)
+        )
+        return items if isinstance(items, list) else []
+
     # --- TSA v2 API ---
 
     async def config_and_permissions(self) -> dict:

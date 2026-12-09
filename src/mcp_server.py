@@ -1,4 +1,5 @@
 import inspect
+import time
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -11,6 +12,8 @@ from starlette.responses import JSONResponse
 import auth
 import config
 import deputy
+import myob
+import payroll
 import shortcuts
 import store
 
@@ -25,7 +28,10 @@ mcp = FastMCP(
         "connected to a live Deputy account. Tools marked TRANSACTIONAL "
         "change real timesheets and payroll; never call them to test or "
         "explore, and only call them after the user has explicitly asked "
-        "for that specific action. " + shortcuts.INSTRUCTIONS
+        "for that specific action. MYOB AccountRight payroll can be linked "
+        "with connect_myob; MYOB tools only read MYOB, and pay profiles and "
+        "pay notes (salaried vs hourly, expected hours, reminders for the "
+        "next pay run) are stored on this server. " + shortcuts.INSTRUCTIONS
     ),
     stateless_http=True,
     json_response=True,
@@ -553,6 +559,224 @@ async def check_connection() -> dict:
     }
 
 
+# --- MYOB payroll (read-only against MYOB) ---
+
+
+def _myob() -> myob.MyobClient:
+    return myob.MyobClient(_user()["user_id"])
+
+
+async def _payroll_rows(include_terminated: bool = True) -> list[dict]:
+    user_id = _user()["user_id"]
+    details = await _myob().payroll_details()
+    profiles = store.get_pay_profiles(user_id)
+    names = {
+        d["Employee"]["UID"]: d["Employee"].get("Name")
+        for d in details if (d.get("Employee") or {}).get("UID")
+    }
+    try:
+        deputy_emps = await _client().list_employees()
+    except deputy.DeputyError:
+        deputy_emps = []
+    matches = payroll.match_deputy_ids(names, deputy_emps)
+    rows = [
+        payroll.employee_row(d, profiles.get(uid), matches.get(uid))
+        for d in details
+        if (uid := (d.get("Employee") or {}).get("UID"))
+    ]
+    if not include_terminated:
+        today = _today().isoformat()
+        rows = [r for r in rows if not payroll.is_terminated(r, today)]
+    return sorted(rows, key=lambda r: (r.get("name") or "").casefold())
+
+
+async def _resolve_employee(employee: str) -> tuple[dict, dict]:
+    row = payroll.resolve(await _payroll_rows(), employee)
+    profile = store.get_pay_profile(_user()["user_id"], row["employee_uid"])
+    profile.setdefault("name", row["name"])
+    return row, profile
+
+
+@mcp.tool()
+async def connect_myob() -> dict:
+    """Start linking MYOB AccountRight to this account. Returns a login link
+    for the user to open in a browser; after logging in, MYOB redirects back
+    here and the connection is saved. Only read access is used."""
+    return {
+        "login_url": myob.login_url(_user()["user_id"]),
+        "expires_in_minutes": config.AUTH_SESSION_TTL // 60,
+        "next": "Open login_url, sign in to MYOB and pick the company file, "
+                "then call myob_status.",
+    }
+
+
+@mcp.tool()
+async def myob_status() -> dict:
+    """Whether MYOB is configured and connected, and which company file is
+    selected."""
+    conn = store.get_myob_connection(_user()["user_id"]) or {}
+    return {
+        "configured": myob.is_configured(),
+        "connected": bool(conn.get("access_token")),
+        "myob_username": conn.get("myob_username"),
+        "company_file_id": conn.get("company_file_id"),
+        "company_file_name": conn.get("company_file_name"),
+        "company_file_sign_in": bool(conn.get("cf_token")),
+        "scope": conn.get("scope"),
+    }
+
+
+@mcp.tool()
+async def list_myob_company_files() -> list[dict]:
+    """MYOB company files the connected MYOB user can access."""
+    files = await _myob().company_files()
+    return [
+        {
+            "id": f.get("Id"),
+            "name": f.get("Name"),
+            "uri": f.get("Uri") or f.get("URI"),
+            "product": (f.get("ProductLevel") or {}).get("Name"),
+            "country": f.get("Country"),
+        }
+        for f in files
+    ]
+
+
+@mcp.tool()
+async def select_myob_company_file(
+    company_file_id: str,
+    username: str | None = None,
+    password: str | None = None,
+) -> dict:
+    """Choose which MYOB company file the payroll tools read. username and
+    password are only needed if the company file has its own sign-in
+    (most online files don't); they are stored encoded for MYOB calls."""
+    user_id = _user()["user_id"]
+    files = await _myob().company_files()
+    match = next((f for f in files if f.get("Id") == company_file_id), None)
+    if not match:
+        raise myob.MyobError(f"Company file {company_file_id} not found")
+    data = {
+        "company_file_id": company_file_id,
+        "company_file_name": match.get("Name"),
+        "company_file_uri": match.get("Uri") or match.get("URI")
+        or f"{config.MYOB_API_URL}/{company_file_id}",
+    }
+    if username:
+        data["cf_token"] = myob.cf_token(username, password or "")
+    store.update_myob_connection(user_id, data)
+    return {k: v for k, v in data.items() if k != "cf_token"}
+
+
+@mcp.tool()
+async def disconnect_myob() -> dict:
+    """Forget the stored MYOB tokens and company file selection. Pay
+    profiles and notes are kept."""
+    store.delete_myob_connection(_user()["user_id"])
+    return {"disconnected": True}
+
+
+@mcp.tool()
+async def list_payroll_employees(include_terminated: bool = False) -> dict:
+    """MYOB payroll employees joined with their pay profile: pay type
+    (salaried/hourly/casual), whether a timesheet is expected, pay basis,
+    rate/salary, hours per period, linked Deputy employee id, standing notes
+    and open one-off pay notes. Terminated staff are hidden by default."""
+    rows = await _payroll_rows(include_terminated)
+    return {
+        "count": len(rows),
+        "unlinked_to_deputy": [
+            r["name"] for r in rows
+            if r["expects_timesheet"] and not r["deputy_employee_id"]
+        ],
+        "employees": rows,
+    }
+
+
+@mcp.tool()
+async def get_pay_profile(employee: str) -> dict:
+    """Pay profile and MYOB payroll details for one employee. `employee`
+    is a MYOB card ID, MYOB UID, Deputy employee id or name."""
+    row, _ = await _resolve_employee(employee)
+    return row
+
+
+@mcp.tool()
+async def set_pay_profile(
+    employee: str,
+    pay_type: str | None = None,
+    expects_timesheet: bool | None = None,
+    expected_hours: float | None = None,
+    expected_gross: float | None = None,
+    deputy_employee_id: int | None = None,
+) -> dict:
+    """Record how an employee is paid so pay-run checks know what to
+    expect. pay_type is salaried, hourly or casual (defaults from MYOB's pay
+    basis); expects_timesheet defaults to false for salaried staff;
+    expected_hours / expected_gross are the usual amounts per pay period;
+    deputy_employee_id links the Deputy employee when names don't match.
+    Only changes this server's records, not MYOB."""
+    if pay_type is not None and pay_type not in payroll.PAY_TYPES:
+        raise ValueError(f"pay_type must be one of {payroll.PAY_TYPES}")
+    _, profile = await _resolve_employee(employee)
+    updates = {
+        "pay_type": pay_type,
+        "expects_timesheet": expects_timesheet,
+        "expected_hours": expected_hours,
+        "expected_gross": expected_gross,
+        "deputy_employee_id": deputy_employee_id,
+    }
+    profile.update({k: v for k, v in updates.items() if v is not None})
+    store.put_pay_profile(_user()["user_id"], profile)
+    return (await _resolve_employee(employee))[0]
+
+
+@mcp.tool()
+async def add_pay_note(
+    employee: str,
+    note: str,
+    one_off: bool = True,
+    pay_period_end: str | None = None,
+) -> dict:
+    """Save a payroll note for an employee. One-off notes (default) are
+    reminders for a pay run, e.g. "add $200 bonus" - they show up in pay-run
+    prep until resolved; set pay_period_end (YYYY-MM-DD) to target a specific
+    pay run, otherwise the next one. one_off=false saves a standing note
+    such as "salaried 38h, never has timesheets"."""
+    _, profile = await _resolve_employee(employee)
+    entry = payroll.new_note(note, pay_period_end if one_off else None)
+    key = "pay_notes" if one_off else "standing_notes"
+    if not one_off:
+        entry = {"id": entry["id"], "note": note, "at": entry["at"]}
+    profile.setdefault(key, []).append(entry)
+    store.put_pay_profile(_user()["user_id"], profile)
+    return {"employee": profile.get("name"), "saved": entry, "kind": key}
+
+
+@mcp.tool()
+async def resolve_pay_note(
+    employee: str, note_id: str, delete: bool = False
+) -> dict:
+    """Mark a one-off pay note as done (or delete a pay or standing note
+    with delete=true)."""
+    _, profile = await _resolve_employee(employee)
+    found = None
+    for key in ("pay_notes", "standing_notes"):
+        notes = profile.get(key, [])
+        for n in notes:
+            if n.get("id") == note_id:
+                found = n
+                if delete:
+                    notes.remove(n)
+                else:
+                    n["done"], n["done_at"] = True, int(time.time())
+                break
+    if not found:
+        raise ValueError(f"No note {note_id} for {profile.get('name')}")
+    store.put_pay_profile(_user()["user_id"], profile)
+    return {"employee": profile.get("name"), "note": found, "deleted": delete}
+
+
 shortcuts.Shortcuts(
     mcp, store.ShortcutStorage(), lambda: _user()["user_id"]
 ).register()
@@ -598,6 +822,7 @@ def build_app():
     mcp.custom_route("/authorize", ["GET"])(auth.authorize)
     mcp.custom_route("/oauth/callback", ["GET"])(auth.oauth_callback)
     mcp.custom_route("/token", ["POST"])(auth.token)
+    mcp.custom_route("/myob/callback", ["GET"])(myob.oauth_callback)
     mcp.custom_route("/", ["GET"])(
         lambda r: JSONResponse(
             {"service": "deputy-timesheet-approval-mcp", "mcp": "/mcp"}
