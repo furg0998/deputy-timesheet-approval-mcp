@@ -1,3 +1,4 @@
+import asyncio
 import inspect
 import time
 from datetime import date, datetime, timedelta
@@ -31,7 +32,11 @@ mcp = FastMCP(
         "for that specific action. MYOB AccountRight payroll can be linked "
         "with connect_myob; MYOB tools only read MYOB, and pay profiles and "
         "pay notes (salaried vs hourly, expected hours, reminders for the "
-        "next pay run) are stored on this server. " + shortcuts.INSTRUCTIONS
+        "next pay run) are stored on this server. For a weekly pay run: "
+        "prepare_pay_run (before processing in MYOB), then compare_pay_runs "
+        "(after processing, before STP/super/bank), and pay_run_status / "
+        "update_pay_run_step to track the manual MYOB, STP, super and bank "
+        "steps, which this server cannot perform. " + shortcuts.INSTRUCTIONS
     ),
     stateless_http=True,
     json_response=True,
@@ -775,6 +780,207 @@ async def resolve_pay_note(
         raise ValueError(f"No note {note_id} for {profile.get('name')}")
     store.put_pay_profile(_user()["user_id"], profile)
     return {"employee": profile.get("name"), "note": found, "deleted": delete}
+
+
+# --- Weekly pay run ---
+
+
+def _pay_settings() -> dict:
+    return {**payroll.DEFAULT_SETTINGS,
+            **(store.get_pay_settings(_user()["user_id"]) or {})}
+
+
+def _period(period_end: str | None) -> tuple[date, date, dict]:
+    settings = _pay_settings()
+    end = (date.fromisoformat(period_end) if period_end
+           else payroll.latest_period_end(settings, _today()))
+    start, end = payroll.period_bounds(settings, end)
+    return start, end, settings
+
+
+async def _pays(start: date, end: date, periods: int, settings: dict):
+    """Processed pays grouped by period end, covering `periods` earlier
+    periods plus a few weeks of payment-date lag after `end`."""
+    lookback = timedelta(days=payroll.period_days(settings) * periods)
+    advice = await _myob().payroll_advice(start - lookback, end + timedelta(days=21))
+    return payroll.pays_by_period(advice)
+
+
+def _split(pays: dict, start: date, end: date, periods: int):
+    """(this period's pays, earlier periods newest first)."""
+    lo, hi = start.isoformat(), end.isoformat()
+    current: dict[str, dict] = {}
+    for key in sorted(k for k in pays if lo <= k <= hi):
+        for uid, p in pays[key].items():
+            current[uid] = p
+    past = [pays[k] for k in sorted((k for k in pays if k < lo), reverse=True)]
+    return current, past[:periods]
+
+
+async def _deputy_period(start: date, end: date) -> dict[int, dict]:
+    sheets = await _client().query_timesheets(
+        _to_unix(start.isoformat()), _to_unix(end.isoformat(), 1),
+        discarded=False, max_results=500)
+    return payroll.deputy_summary(sheets, _emp_name)
+
+
+def _auto_steps(deputy_sum: dict | None, processed: bool | None) -> dict:
+    auto = {}
+    if deputy_sum is not None:
+        open_ = sum(len(d["unapproved_ids"]) + len(d["in_progress_ids"])
+                    for d in deputy_sum.values())
+        unexported = sum(len(d["not_exported_ids"]) for d in deputy_sum.values())
+        auto["deputy_approved"] = open_ == 0
+        auto["deputy_exported"] = open_ == 0 and unexported == 0
+    if processed is not None:
+        auto["myob_pay_run"] = processed
+    return auto
+
+
+def _steps(run: dict, auto: dict) -> list[dict]:
+    out = []
+    for key, label in payroll.STEPS.items():
+        saved = run["steps"].get(key, {})
+        done = saved.get("done", auto.get(key, False))
+        out.append({
+            "step": key, "label": label, "done": done,
+            "source": "ticked" if "done" in saved else (
+                "detected" if key in auto else None),
+            "note": saved.get("note"), "at": saved.get("at"),
+        })
+    return out
+
+
+@mcp.tool()
+async def set_pay_run_settings(
+    frequency: str | None = None, period_end_example: str | None = None
+) -> dict:
+    """Pay frequency ('weekly' or 'fortnightly') and any past pay period end
+    date (YYYY-MM-DD), used to work out each period. Default: weekly,
+    periods ending Sunday."""
+    settings = _pay_settings()
+    if frequency:
+        if frequency not in payroll.PERIOD_DAYS:
+            raise ValueError(f"frequency must be one of {list(payroll.PERIOD_DAYS)}")
+        settings["frequency"] = frequency
+    if period_end_example:
+        settings["reference_period_end"] = date.fromisoformat(
+            period_end_example).isoformat()
+    store.put_pay_settings(_user()["user_id"], settings)
+    start, end, _ = _period(None)
+    return {**settings, "current_period": {"start": start.isoformat(),
+                                           "end": end.isoformat()}}
+
+
+@mcp.tool()
+async def prepare_pay_run(period_end: str | None = None, history_periods: int = 6) -> dict:
+    """Checklist before processing a pay run in MYOB: Deputy timesheets not
+    approved/exported, hourly staff with no timesheet, salaried staff with
+    unexpected timesheets, Deputy vs MYOB timesheet hour mismatches, hours
+    well off last period or the usual, new starters/terminations, rate
+    changes and one-off pay notes due. period_end defaults to the latest
+    period end on or before today (YYYY-MM-DD). Reads only."""
+    start, end, settings = _period(period_end)
+    rows, deputy_sum, myob_ts, pays = await asyncio.gather(
+        _payroll_rows(),
+        _deputy_period(start, end),
+        _myob().timesheets(start, end),
+        _pays(start, end, history_periods, settings),
+    )
+    current, past = _split(pays, start, end, history_periods)
+    result = payroll.prepare(
+        rows, deputy_sum, payroll.myob_timesheet_summary(myob_ts, start, end),
+        past, start, end)
+    run = store.get_pay_run(_user()["user_id"], end.isoformat())
+    return {
+        "period": {"start": start.isoformat(), "end": end.isoformat(),
+                   "frequency": settings["frequency"]},
+        "already_processed_in_myob": bool(current),
+        "issues": result["issues"],
+        "deputy": result["deputy"],
+        "steps": _steps(run, _auto_steps(deputy_sum, bool(current))),
+        "employees": result["employees"],
+    }
+
+
+@mcp.tool()
+async def compare_pay_runs(period_end: str | None = None, periods: int = 6) -> dict:
+    """Compare a processed MYOB pay run with the previous one and the average
+    of the last `periods`: gross/hours changes, people paid last time but
+    not this time, missing super or PAYG, and totals (net = bank payment,
+    super = super payment, tax = PAYG for STP). Defaults to the latest
+    processed period on or before period_end. Reads only."""
+    start, end, settings = _period(period_end)
+    pays = await _pays(start, end, periods, settings)
+    processed = sorted(k for k in pays if k <= end.isoformat())
+    if not processed:
+        return {"error": f"No processed pays in MYOB up to {end.isoformat()}"}
+    start, end = payroll.period_bounds(settings, date.fromisoformat(processed[-1]))
+    current, past = _split(pays, start, end, periods)
+    return {
+        "period": {"start": start.isoformat(), "end": end.isoformat()},
+        "compared_periods": len(past),
+        **payroll.compare(current, past),
+    }
+
+
+@mcp.tool()
+async def pay_run_status(period_end: str | None = None) -> dict:
+    """Progress of a pay run: Deputy approved -> exported -> MYOB pay run ->
+    STP -> super -> bank. The first three are detected from Deputy/MYOB
+    unless ticked; tick the rest with update_pay_run_step. Also lists recent
+    pay runs with open steps."""
+    start, end, settings = _period(period_end)
+    deputy_sum = processed = None
+    try:
+        deputy_sum = await _deputy_period(start, end)
+    except deputy.DeputyError:
+        pass
+    try:
+        current, _ = _split(await _pays(start, end, 0, settings), start, end, 0)
+        processed = bool(current)
+    except myob.MyobError:
+        pass
+    user_id = _user()["user_id"]
+    run = store.get_pay_run(user_id, end.isoformat())
+    steps = _steps(run, _auto_steps(deputy_sum, processed))
+    earlier = []
+    for r in store.list_pay_runs(user_id):
+        if r["period_end"] >= end.isoformat():
+            continue
+        left = [label for key, label in payroll.STEPS.items()
+                if not r["steps"].get(key, {}).get("done")]
+        if left and r["steps"]:
+            earlier.append({"period_end": r["period_end"], "open_steps": left})
+    return {
+        "period": {"start": start.isoformat(), "end": end.isoformat()},
+        "steps": steps,
+        "next_step": next((s["label"] for s in steps if not s["done"]), None),
+        "earlier_runs_with_open_steps": earlier,
+    }
+
+
+@mcp.tool()
+async def update_pay_run_step(
+    step: str, done: bool = True, note: str | None = None,
+    period_end: str | None = None,
+) -> dict:
+    """Tick (or untick) a pay run step: deputy_approved, deputy_exported,
+    myob_pay_run, stp_lodged, super_paid, bank_paid. Optional note, e.g. a
+    bank reference. Only updates this server's checklist."""
+    if step not in payroll.STEPS:
+        raise ValueError(f"step must be one of {list(payroll.STEPS)}")
+    _, end, _ = _period(period_end)
+    user_id = _user()["user_id"]
+    run = store.get_pay_run(user_id, end.isoformat())
+    entry = {"done": done, "at": int(time.time())}
+    if note is not None:
+        entry["note"] = note
+    elif run["steps"].get(step, {}).get("note"):
+        entry["note"] = run["steps"][step]["note"]
+    run["steps"][step] = entry
+    store.put_pay_run(user_id, run)
+    return {"period_end": end.isoformat(), "steps": _steps(run, {})}
 
 
 shortcuts.Shortcuts(

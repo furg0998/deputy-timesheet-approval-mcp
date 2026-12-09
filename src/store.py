@@ -321,6 +321,41 @@ class ShortcutStorage:
         return "Attributes" in resp
 
 
+# --- Pay run settings and step tracking (JSON blobs) ---
+
+
+def _get_json(user_id: str, sk: str) -> dict | None:
+    item = _get(f"USER#{user_id}", sk)
+    return json.loads(item["data"]) if item else None
+
+
+def _put_json(user_id: str, sk: str, data: dict) -> dict:
+    _put({"pk": f"USER#{user_id}", "sk": sk, "data": json.dumps(data)})
+    return data
+
+
+def get_pay_settings(user_id: str) -> dict | None:
+    return _get_json(user_id, "PAYSETTINGS")
+
+
+def put_pay_settings(user_id: str, settings: dict) -> dict:
+    return _put_json(user_id, "PAYSETTINGS", settings)
+
+
+def get_pay_run(user_id: str, period_end: str) -> dict:
+    return _get_json(user_id, f"PAYRUN#{period_end}") or {
+        "period_end": period_end, "steps": {}}
+
+
+def put_pay_run(user_id: str, run: dict) -> dict:
+    return _put_json(user_id, f"PAYRUN#{run['period_end']}", run)
+
+
+def list_pay_runs(user_id: str, limit: int = 10) -> list[dict]:
+    return [json.loads(i["data"])
+            for i in _query(f"USER#{user_id}", "PAYRUN#", limit=limit)]
+
+
 # --- OAuth flow state (short-lived) ---
 
 
