@@ -237,6 +237,52 @@ def get_approval_history(
     return [_public(i) for i in _query(f"USER#{user_id}", prefix, limit=limit)]
 
 
+# --- MYOB connection (tokens + selected company file) ---
+
+
+def get_myob_connection(user_id: str) -> dict | None:
+    item = _get(f"USER#{user_id}", "MYOB")
+    return _public(item) if item else None
+
+
+def update_myob_connection(user_id: str, data: dict) -> dict:
+    conn = {**(get_myob_connection(user_id) or {}), **data}
+    _put({"pk": f"USER#{user_id}", "sk": "MYOB", **conn})
+    return conn
+
+
+def delete_myob_connection(user_id: str) -> None:
+    _delete(f"USER#{user_id}", "MYOB")
+
+
+# --- Pay profiles (per MYOB employee: pay type, expectations, notes) ---
+
+
+def get_pay_profiles(user_id: str) -> dict[str, dict]:
+    items = _query(f"USER#{user_id}", "PAYPROFILE#", limit=1000, descending=False)
+    return {i["employee_uid"]: _public(i) for i in items}
+
+
+def get_pay_profile(user_id: str, employee_uid: str) -> dict:
+    item = _get(f"USER#{user_id}", f"PAYPROFILE#{employee_uid}")
+    if item:
+        return _public(item)
+    return {"employee_uid": employee_uid, "standing_notes": [], "pay_notes": []}
+
+
+def put_pay_profile(user_id: str, profile: dict) -> dict:
+    profile = {**profile, "updated_at": int(time.time())}
+    _put(
+        {
+            "pk": f"USER#{user_id}",
+            "sk": f"PAYPROFILE#{profile['employee_uid']}",
+            **json.loads(json.dumps(profile), parse_float=Decimal),
+            "ttl": int(time.time()) + 60 * 60 * 24 * 365 * 10,
+        }
+    )
+    return profile
+
+
 # --- Shortcuts and rules (no TTL; kept until the user deletes them) ---
 
 
