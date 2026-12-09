@@ -166,3 +166,31 @@ def test_connect_myob_requires_api_key(env, monkeypatch):
     out = run(mcp_server.connect_myob())
     assert out["login_url"].startswith("https://secure.myob.com/")
     assert "client_id=key" in out["login_url"]
+
+
+def test_name_matching_accents_and_shared_names():
+    deputy = [{"Id": 1, "DisplayName": "Ana Lí"},
+              {"Id": 2, "DisplayName": "Sean O'Brien"},
+              {"Id": 3, "DisplayName": "Kim Park"}]
+    got = payroll.match_deputy_ids(
+        {"a": "Lê, Ana", "b": "O'Brien, Seán", "c": "Kim Park",
+         "d": "Park, Kim"},
+        deputy,
+    )
+    assert got == {"b": 2}
+    assert payroll.name_tokens("Zoë  Lê") == {"zoe", "le"}
+
+
+def test_select_login_company_file_when_list_is_empty(env, db, monkeypatch):
+    class NoList(FakeMyob):
+        conn = {"company_file_id": "biz9", "access_token": "t"}
+
+        async def company_files(self):
+            return []
+
+    monkeypatch.setattr(mcp_server, "_myob", lambda: NoList(env))
+    out = run(mcp_server.select_myob_company_file("biz9"))
+    assert out["company_file_uri"].endswith("/biz9")
+    import myob
+    with pytest.raises(myob.MyobError, match="not found"):
+        run(mcp_server.select_myob_company_file("other"))

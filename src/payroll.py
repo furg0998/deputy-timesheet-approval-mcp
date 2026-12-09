@@ -4,12 +4,18 @@ stored pay profiles. No network or storage access, so it is unit-testable."""
 import re
 import secrets
 import time
+import unicodedata
+from collections import Counter
 
 PAY_TYPES = ("salaried", "hourly", "casual")
 
 
 def name_tokens(name: str | None) -> frozenset[str]:
-    return frozenset(re.findall(r"[a-z0-9']+", (name or "").casefold()))
+    """Lower-case name words with accents removed (Lê -> le, O'Brien kept
+    whole); non-Latin letters are kept as they are."""
+    text = unicodedata.normalize("NFKD", (name or "").casefold())
+    text = "".join(c for c in text if not unicodedata.combining(c))
+    return frozenset(re.findall(r"[^\W_]+(?:'[^\W_]+)*", text))
 
 
 def match_deputy_ids(
@@ -17,7 +23,8 @@ def match_deputy_ids(
 ) -> dict[str, int]:
     """Map MYOB employee UID -> Deputy employee id by name. MYOB may store
     "Last, First" so names compare as token sets; a unique match where one
-    name extends the other (e.g. a middle name) is also accepted."""
+    name extends the other (e.g. a middle name) is also accepted. A Deputy
+    employee matched by several MYOB cards is left unlinked."""
     deputy = [
         (int(e["Id"]), name_tokens(e.get("DisplayName")
                                    or f"{e.get('FirstName', '')} {e.get('LastName', '')}"))
@@ -34,7 +41,8 @@ def match_deputy_ids(
         found = exact if len(exact) == 1 else loose
         if len(found) == 1:
             out[uid] = found[0]
-    return out
+    claims = Counter(out.values())
+    return {uid: i for uid, i in out.items() if claims[i] == 1}
 
 
 def _wage(details: dict) -> dict:
