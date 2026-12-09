@@ -79,6 +79,17 @@ linked to MYOB employees by name (MYOB's "Last, First" is handled); set
 `deputy_employee_id` with `set_pay_profile` when names differ. Tax file
 numbers and bank details are never returned.
 
+Weekly pay run (periods default to weekly ending Sunday; change with
+`set_pay_run_settings`):
+
+| Tool | When | What it does |
+| --- | --- | --- |
+| `prepare_pay_run` | Before processing in MYOB | Deputy sheets not approved/exported, hourly/casual staff with no timesheet, salaried staff with timesheets, Deputy exported vs MYOB timesheet hours, hours off last period/usual/expected, new starters, terminations, rate changes, one-off notes due |
+| `compare_pay_runs` | After processing, before STP/super/bank | Processed pays (MYOB payroll advice) vs last period and the average: gross/hours swings, people missing or new, no super, no PAYG; totals for gross, PAYG, super and net (the bank payment) |
+| `pay_run_status` / `update_pay_run_step` | Throughout | Deputy approved -> exported -> MYOB pay run (detected) -> STP -> super -> bank (ticked), with notes; flags earlier runs left unfinished |
+
+Ask the assistant to save `prepare_pay_run` + `pay_run_status` with `save_shortcut` to run both in one call.
+
 MYOB setup (once): apply for API access at developer.myob.com, then in
 my.MYOB > Developer > Register App use the stack output `MyobRedirectUrl`
 (`https://<api-id>.execute-api.ap-southeast-2.amazonaws.com/myob/callback`)
