@@ -194,3 +194,8 @@ def test_select_login_company_file_when_list_is_empty(env, db, monkeypatch):
     import myob
     with pytest.raises(myob.MyobError, match="not found"):
         run(mcp_server.select_myob_company_file("other"))
+
+
+def test_name_tokens_keep_non_latin_vowel_signs():
+    assert payroll.name_tokens("राम कुमार") != payroll.name_tokens("रीमा कुमार")
+    assert payroll.name_tokens("Smith, John-Paul") == {"smith", "john", "paul"}

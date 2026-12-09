@@ -12,11 +12,15 @@ PAY_TYPES = ("salaried", "hourly", "casual")
 
 
 def name_tokens(name: str | None) -> frozenset[str]:
-    """Lower-case name words with accents removed (Lê -> le, O'Brien kept
-    whole); non-Latin letters are kept as they are."""
-    text = unicodedata.normalize("NFKD", (name or "").casefold())
-    text = "".join(c for c in text if not unicodedata.combining(c))
-    return frozenset(re.findall(r"[^\W_]+(?:'[^\W_]+)*", text))
+    """Lower-case name words with Latin accents removed (Lê -> le, O'Brien
+    kept whole); other scripts keep their combining signs."""
+    text, kept = unicodedata.normalize("NFKD", (name or "").casefold()), []
+    for c in text:
+        if unicodedata.combining(c) and kept and kept[-1].isascii():
+            continue
+        kept.append(c if c.isalnum() or c == "'"
+                    or unicodedata.category(c).startswith("M") else " ")
+    return frozenset(t.strip("'") for t in "".join(kept).split() if t.strip("'"))
 
 
 def match_deputy_ids(
