@@ -652,10 +652,15 @@ async def select_myob_company_file(
     password are only needed if the company file has its own sign-in
     (most online files don't); they are stored encoded for MYOB calls."""
     user_id = _user()["user_id"]
-    files = await _myob().company_files()
+    client = _myob()
+    try:
+        files = await client.company_files()
+    except myob.MyobError:
+        files = []
     match = next((f for f in files if f.get("Id") == company_file_id), None)
-    if not match:
+    if not match and company_file_id != client.conn.get("company_file_id"):
         raise myob.MyobError(f"Company file {company_file_id} not found")
+    match = match or {"Name": client.conn.get("company_file_name")}
     data = {
         "company_file_id": company_file_id,
         "company_file_name": match.get("Name"),
