@@ -88,7 +88,7 @@ Weekly pay run (periods default to weekly ending Sunday; change with
 | `compare_pay_runs` | After processing, before STP/super/bank | Processed pays (MYOB payroll advice) vs last period and the average: gross/hours swings, people missing or new, no super, no PAYG; totals for gross, PAYG, super and net (the bank payment) |
 | `pay_run_status` / `update_pay_run_step` | Throughout | Deputy approved -> exported -> MYOB pay run (detected) -> STP -> super -> bank (ticked), with notes; flags earlier runs left unfinished |
 
-A shortcut can chain these, e.g. `save_shortcut("pay run", steps=[prepare_pay_run, pay_run_status])`.
+Ask the assistant to save `prepare_pay_run` + `pay_run_status` with `save_shortcut` to run both in one call.
 
 MYOB setup (once): apply for API access at developer.myob.com, then in
 my.MYOB > Developer > Register App use the stack output `MyobRedirectUrl`
