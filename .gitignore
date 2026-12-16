@@ -7,3 +7,7 @@ __pycache__/
 venv/
 .env
 *.local
+.coverage
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/

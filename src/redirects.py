@@ -30,7 +30,7 @@ MAX_URI_LENGTH = 2048
 def is_loopback(uri: str) -> bool:
     try:
         parts = urlsplit(uri)
-        parts.port
+        _ = parts.port
     except ValueError:
         return False
     return (

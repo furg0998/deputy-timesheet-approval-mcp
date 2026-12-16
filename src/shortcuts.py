@@ -32,7 +32,8 @@ import operator
 import re
 import time
 import uuid
-from typing import Any, Callable, Protocol
+from collections.abc import Callable
+from typing import Any, Protocol
 
 from mcp.server.fastmcp import FastMCP
 
@@ -237,7 +238,7 @@ def _pick(spec: dict) -> Any:
                 f"pick fields share the name {', '.join(dupes)}; use the "
                 "object form {new_name: path} to rename them"
             )
-        fields = dict(zip(names, fields))
+        fields = dict(zip(names, fields, strict=True))
     if not isinstance(fields, dict):
         raise ShortcutError("pick fields must be a list or an object")
 
@@ -266,6 +267,8 @@ def _join(spec: dict) -> list:
     right = _as_list(spec["right"], "join right")
     on = spec["on"]
     lk, rk = (on.get("left"), on.get("right")) if isinstance(on, dict) else (on, on)
+    if not isinstance(lk, str) or not isinstance(rk, str):
+        raise ShortcutError("join 'on' keys must be strings")
     name = spec.get("as") or "joined"
     how = spec.get("how") or "left"
     if how not in ("left", "inner"):

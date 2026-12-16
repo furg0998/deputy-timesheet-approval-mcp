@@ -1,0 +1,105 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  lint:
+    name: Lint & Static Checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+
+      - name: Install dev tools
+        run: pip install -r requirements-dev.txt
+
+      - name: Ruff lint
+        run: ruff check src tests scripts
+
+      - name: CloudFormation lint
+        run: cfn-lint infra/template.yaml
+
+      - name: ShellCheck
+        run: shellcheck scripts/*.sh
+
+  typecheck:
+    name: Type Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Mypy
+        run: mypy src scripts
+
+  test:
+    name: Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Pytest with coverage
+        run: pytest --cov=src --cov-report=term-missing
+
+  build:
+    name: Lambda Package Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Syntax check
+        run: python -m py_compile src/*.py scripts/*.py
+
+      - name: Build deployment package
+        run: |
+          mkdir -p build
+          pip install -r requirements.txt -t build/ \
+            --platform manylinux2014_aarch64 \
+            --python-version 3.12 --only-binary=:all:
+          cp src/*.py build/
+          (cd build && zip -qr ../package.zip .)
+          ls -lh package.zip
+          unzip -l package.zip | grep -q "app.py"
+          unzip -l package.zip | grep -q "mcp_server.py"
