@@ -153,7 +153,7 @@ def render(value: Any, scopes: dict) -> Any:
 # --- in-process data steps ---
 
 
-def _get(obj: Any, path: str) -> Any:
+def _get(obj: Any, path: Any) -> Any:
     if path in ("", None):
         return obj
     try:
@@ -267,8 +267,6 @@ def _join(spec: dict) -> list:
     right = _as_list(spec["right"], "join right")
     on = spec["on"]
     lk, rk = (on.get("left"), on.get("right")) if isinstance(on, dict) else (on, on)
-    if not isinstance(lk, str) or not isinstance(rk, str):
-        raise ShortcutError("join 'on' keys must be strings")
     name = spec.get("as") or "joined"
     how = spec.get("how") or "left"
     if how not in ("left", "inner"):
