@@ -212,18 +212,23 @@ class DeputyClient:
     async def get_timesheets(self, timesheet_ids: list[int]) -> list[dict]:
         if not timesheet_ids:
             return []
-        result = await self._request(
-            "POST",
-            "/api/v1/resource/Timesheet/QUERY",
-            {
-                "search": {
-                    "s1": {"field": "Id", "data": timesheet_ids, "type": "in"}
+        out: list[dict] = []
+        for i in range(0, len(timesheet_ids), 500):
+            chunk = timesheet_ids[i : i + 500]
+            result = await self._request(
+                "POST",
+                "/api/v1/resource/Timesheet/QUERY",
+                {
+                    "search": {
+                        "s1": {"field": "Id", "data": chunk, "type": "in"}
+                    },
+                    "max": len(chunk),
                 },
-                "max": len(timesheet_ids),
-            },
-        )
-        items = result if isinstance(result, list) else result.get("data", [])
-        return items if isinstance(items, list) else []
+            )
+            items = result if isinstance(result, list) else result.get("data", [])
+            if isinstance(items, list):
+                out.extend(items)
+        return out
 
     async def query_employees(self, employee_ids: list[int]) -> list[dict]:
         if not employee_ids:

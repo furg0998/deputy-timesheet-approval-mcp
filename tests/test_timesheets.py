@@ -370,3 +370,35 @@ def test_batch_approve_tool_fetches_once_and_records_floats(monkeypatch):
 
     empty = asyncio.run(mcp_server.batch_approve([]))
     assert empty == {"result": {"success": True}, "recorded": 0}
+
+
+def test_get_timesheets_chunks_over_500_and_batch_counts_recorded(monkeypatch):
+    requests = []
+
+    class ChunkedDeputy(deputy.DeputyClient):
+        async def _request(self, method, path, json_body=None):
+            requests.append(json_body)
+            ids = json_body["search"]["s1"]["data"]
+            return [_ts(i) for i in ids]
+
+    dc = ChunkedDeputy({"endpoint": "example.au.deputy.com"})
+    all_ids = list(range(1, 503))
+    fetched = asyncio.run(dc.get_timesheets(all_ids))
+    assert len(fetched) == 502
+    assert [len(r["search"]["s1"]["data"]) for r in requests] == [500, 2]
+
+    table = FakeTable()
+    monkeypatch.setattr(store, "_t", lambda: table)
+    monkeypatch.setattr(mcp_server, "_user", lambda: {"user_id": "u1"})
+
+    class PartialClient:
+        async def get_timesheets(self, ids):
+            return [_ts(3063, Employee=20)]
+
+        async def batch(self, action, ids, timesheets=None):
+            return {"success": True}
+
+    monkeypatch.setattr(mcp_server, "_client", lambda: PartialClient())
+    res = asyncio.run(mcp_server.batch_approve([3063, 9999]))
+    assert res["recorded"] == 1
+    assert len(table.items) == 1

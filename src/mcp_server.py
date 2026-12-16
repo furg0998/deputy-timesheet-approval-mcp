@@ -437,9 +437,13 @@ async def batch_approve(timesheet_ids: list[int]) -> dict:
     sheets = await client.get_timesheets(ids)
     result = await client.batch("approve", ids, timesheets=sheets)
     by_id = {int(t["Id"]): t for t in sheets}
+    recorded = 0
     for ts_id in ids:
-        await _record(user, ts_id, "batch-approve", by_id.get(ts_id))
-    return {"result": result, "recorded": len(ids)}
+        ts = by_id.get(ts_id)
+        if ts and int(ts.get("Employee") or 0):
+            await _record(user, ts_id, "batch-approve", ts)
+            recorded += 1
+    return {"result": result, "recorded": recorded}
 
 
 @_transactional_tool()
