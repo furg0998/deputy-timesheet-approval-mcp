@@ -297,6 +297,8 @@ class DeputyClient:
         self, timesheet_id: int, timesheet: dict | None = None
     ) -> dict:
         ts = timesheet or await self.get_timesheet(timesheet_id)
+        if not ts:
+            raise DeputyError(f"Timesheet {timesheet_id} not found")
         body = (await self._current_properties_body(timesheet_id, ts))[
             "setProperties"
         ]
@@ -312,7 +314,7 @@ class DeputyClient:
                 if "mealbreak" not in str(e).lower():
                     raise
                 error = e
-        raise error
+        raise error if error is not None else DeputyError("suggest_rounding failed")
 
     async def approve(
         self,

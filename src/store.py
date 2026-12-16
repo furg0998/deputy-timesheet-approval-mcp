@@ -360,7 +360,7 @@ def _redirect_pk(uri: str) -> str:
 
 def is_redirect_approved(uri: str) -> bool:
     item = _get(_redirect_pk(uri), "ENTRY")
-    return bool(item) and item.get("status") == "approved" and item.get("uri") == uri
+    return item is not None and item.get("status") == "approved" and item.get("uri") == uri
 
 
 def record_rejected_redirect(

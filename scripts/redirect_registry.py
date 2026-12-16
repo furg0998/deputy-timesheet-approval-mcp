@@ -12,7 +12,7 @@ Uses TABLE_NAME (default deputy-mcp) and AWS_REGION (default ap-southeast-2).
 import argparse
 import sys
 import unicodedata
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -34,7 +34,7 @@ def _safe(value) -> str:
 def _when(ts) -> str:
     if not ts:
         return "-"
-    return datetime.fromtimestamp(int(ts), timezone.utc).strftime("%Y-%m-%d %H:%M")
+    return datetime.fromtimestamp(int(ts), UTC).strftime("%Y-%m-%d %H:%M")
 
 
 def main() -> int:

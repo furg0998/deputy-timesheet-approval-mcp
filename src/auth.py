@@ -263,14 +263,14 @@ async def token(request: Request):
     grant = form.get("grant_type")
 
     if grant == "authorization_code":
-        record = store.pop_auth_code(form.get("code", ""))
+        record = store.pop_auth_code(str(form.get("code") or ""))
         if not record:
             return _json(
                 {"error": "invalid_grant",
                  "error_description": "unknown or expired code"},
                 status=400,
             )
-        verifier = (form.get("code_verifier") or "").encode()
+        verifier = str(form.get("code_verifier") or "").encode()
         digest = hashlib.sha256(verifier).digest()
         challenge = base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
         if challenge != record["code_challenge"]:
@@ -291,7 +291,7 @@ async def token(request: Request):
 
     if grant == "refresh_token":
         token_hash = hashlib.sha256(
-            (form.get("refresh_token") or "").encode()
+            str(form.get("refresh_token") or "").encode()
         ).hexdigest()
         record = store.get_refresh_token(token_hash)
         if not record:

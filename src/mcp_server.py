@@ -108,7 +108,7 @@ def _breaks(ts: dict) -> list[dict]:
         secs = int(slot.get("intEnd") or 0) - int(slot.get("intStart") or 0)
         out.append(
             {
-                "type": _BREAK_TYPES.get(kind, kind or "unknown"),
+                "type": _BREAK_TYPES.get(kind or "", kind or "unknown"),
                 "minutes": max(secs, 0) // 60,
             }
         )
@@ -119,7 +119,9 @@ def _breaks(ts: dict) -> list[dict]:
 
 def _self_created(ts: dict) -> bool:
     creator, emp = ts.get("Creator"), ts.get("Employee")
-    return bool(creator) and int(creator) == int(emp or 0)
+    if not creator:
+        return False
+    return int(creator) == int(emp or 0)
 
 
 def _summary(t: dict) -> dict:
