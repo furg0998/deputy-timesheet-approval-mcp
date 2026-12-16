@@ -178,16 +178,27 @@ class DeputyClient:
             add("Employee", employee_id, "eq")
         if time_approved is not None:
             add("TimeApproved", 1 if time_approved else 0, "eq")
-        if discarded is False:
-            add("Discarded", 1, "ne")
+        if discarded is True:
+            add("Discarded", 1, "eq")
 
         body = {"search": search, "max": max_results}
         result = await self._request(
             "POST", "/api/v1/resource/Timesheet/QUERY", body
         )
-        if isinstance(result, list):
-            return result
-        return result.get("data", result) if isinstance(result, dict) else []
+        items = (
+            result
+            if isinstance(result, list)
+            else (result.get("data", result) if isinstance(result, dict) else [])
+        )
+        if not isinstance(items, list):
+            return []
+        if discarded is False:
+            # Deputy stores NULL on most non-discarded timesheets, and its
+            # SQL `ne` predicate drops NULL rows; filter client-side instead.
+            items = [t for t in items if not t.get("Discarded")]
+        elif discarded is True:
+            items = [t for t in items if t.get("Discarded")]
+        return items
 
     async def get_timesheet(self, timesheet_id: int) -> dict | None:
         result = await self._request(
@@ -201,18 +212,23 @@ class DeputyClient:
     async def get_timesheets(self, timesheet_ids: list[int]) -> list[dict]:
         if not timesheet_ids:
             return []
-        result = await self._request(
-            "POST",
-            "/api/v1/resource/Timesheet/QUERY",
-            {
-                "search": {
-                    "s1": {"field": "Id", "data": timesheet_ids, "type": "in"}
+        out: list[dict] = []
+        for i in range(0, len(timesheet_ids), 500):
+            chunk = timesheet_ids[i : i + 500]
+            result = await self._request(
+                "POST",
+                "/api/v1/resource/Timesheet/QUERY",
+                {
+                    "search": {
+                        "s1": {"field": "Id", "data": chunk, "type": "in"}
+                    },
+                    "max": len(chunk),
                 },
-                "max": len(timesheet_ids),
-            },
-        )
-        items = result if isinstance(result, list) else result.get("data", [])
-        return items if isinstance(items, list) else []
+            )
+            items = result if isinstance(result, list) else result.get("data", [])
+            if isinstance(items, list):
+                out.extend(items)
+        return out
 
     async def query_employees(self, employee_ids: list[int]) -> list[dict]:
         if not employee_ids:
@@ -365,11 +381,33 @@ class DeputyClient:
             "POST", f"/api/tsa/v2/timesheets/{timesheet_id}:reinstate"
         )
 
-    async def batch(self, action: str, timesheet_ids: list[int]) -> dict:
+    async def batch(
+        self,
+        action: str,
+        timesheet_ids: list[int],
+        timesheets: list[dict] | None = None,
+    ) -> dict:
+        sheets = (
+            timesheets
+            if timesheets is not None
+            else await self.get_timesheets(timesheet_ids)
+        )
+        query: dict[str, Any] = {
+            "timesheetIds": timesheet_ids,
+            "includeAllTimesheets": False,
+            "includeAllLocations": True,
+            "includeAllEmployees": True,
+            "approvalStatus": "ANY",
+            "issueStatus": "ISSUES_INCLUDED",
+        }
+        dates = [str(t["Date"])[:10] for t in sheets if t.get("Date")]
+        if dates:
+            query["dateFrom"] = min(dates)
+            query["dateTo"] = max(dates)
         return await self._request(
             "POST",
             f"/api/tsa/v2/timesheets:batch-{action}",
-            {"query": {"timesheetIds": timesheet_ids}},
+            {"query": query},
         )
 
     async def add_comment(

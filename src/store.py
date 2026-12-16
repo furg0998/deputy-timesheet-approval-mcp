@@ -22,9 +22,23 @@ def _t():
     return _table
 
 
+def _ddb(value: Any) -> Any:
+    """Convert floats to Decimal for DynamoDB, recursively."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, float):
+        return Decimal(str(value))
+    if isinstance(value, (list, tuple)):
+        return [_ddb(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _ddb(v) for k, v in value.items()}
+    return value
+
+
 def _put(item: dict) -> None:
+    item = dict(item)
     item.setdefault("ttl", int(time.time()) + 60 * 60 * 24 * 365)
-    _t().put_item(Item=item)
+    _t().put_item(Item=_ddb(item))
 
 
 def _get(pk: str, sk: str) -> dict | None:
@@ -85,11 +99,13 @@ def update_user_tokens(
             "SET deputy_access_token = :a, deputy_refresh_token = :r,"
             " deputy_expires_at = :e"
         ),
-        ExpressionAttributeValues={
-            ":a": access_token,
-            ":r": refresh_token,
-            ":e": expires_at,
-        },
+        ExpressionAttributeValues=_ddb(
+            {
+                ":a": access_token,
+                ":r": refresh_token,
+                ":e": expires_at,
+            }
+        ),
     )
 
 
@@ -369,16 +385,18 @@ def _record_rejected_redirect(
             " last_client_name = :cname, #ttl = :ttl ADD hits :one"
         ),
         ExpressionAttributeNames={"#uri": "uri", "#status": "status", "#ttl": "ttl"},
-        ExpressionAttributeValues={
-            ":uri": uri,
-            ":rejected": "rejected",
-            ":now": now,
-            ":source": source,
-            ":cid": client_id[:200],
-            ":cname": client_name[:200],
-            ":ttl": now + REJECTED_REDIRECT_TTL,
-            ":one": 1,
-        },
+        ExpressionAttributeValues=_ddb(
+            {
+                ":uri": uri,
+                ":rejected": "rejected",
+                ":now": now,
+                ":source": source,
+                ":cid": client_id[:200],
+                ":cname": client_name[:200],
+                ":ttl": now + REJECTED_REDIRECT_TTL,
+                ":one": 1,
+            }
+        ),
         ConditionExpression="attribute_not_exists(#status) OR #status = :rejected",
     )
 
@@ -399,7 +417,7 @@ def set_redirect_status(uri: str, status: str, note: str = "") -> None:
         Key={"pk": _redirect_pk(uri), "sk": "ENTRY"},
         UpdateExpression=expr,
         ExpressionAttributeNames=names,
-        ExpressionAttributeValues=values,
+        ExpressionAttributeValues=_ddb(values),
     )
 
 
