@@ -228,10 +228,12 @@ async def get_approval_queue(
     df = date_from or start.isoformat()
     dt = date_to or end.isoformat()
 
-    timesheets = await client.query_timesheets(
+    raw = await client.query_timesheets(
         _to_unix(df), _to_unix(dt, days=1), time_approved=False,
-        discarded=False, max_results=_QUERY_MAX,
+        max_results=_QUERY_MAX,
     )
+    truncated = len(raw) >= _QUERY_MAX
+    timesheets = [t for t in raw if not t.get("Discarded")]
 
     by_emp: dict[int, list[dict]] = {}
     for ts in timesheets:
@@ -281,7 +283,7 @@ async def get_approval_queue(
         "date_from": df,
         "date_to": dt,
         "employee_count": len(queue),
-        "truncated": len(timesheets) >= _QUERY_MAX,
+        "truncated": truncated,
         "queue": queue,
     }
 
@@ -311,10 +313,11 @@ async def list_timesheets(
         _to_unix(date_to, days=1),
         employee_id=employee_id,
         time_approved=approved,
-        discarded=None if include_discarded else False,
         max_results=_QUERY_MAX,
     )
     capped = len(sheets) >= _QUERY_MAX
+    if not include_discarded:
+        sheets = [t for t in sheets if not t.get("Discarded")]
     if employee_name:
         names = {int(t["Employee"]): _emp_name(t) for t in sheets if _emp_name(t)}
         missing = {int(t["Employee"]) for t in sheets} - set(names)
@@ -426,13 +429,17 @@ async def approve_time_only(timesheet_id: int) -> dict:
 async def batch_approve(timesheet_ids: list[int]) -> dict:
     """Approve multiple timesheets (time and pay) in one call. Use for the
     clean part of the weekly queue after anomalies are reviewed."""
+    ids = list(dict.fromkeys(int(i) for i in timesheet_ids))
+    if not ids:
+        return {"result": {"success": True}, "recorded": 0}
     user = _user()
     client = _client()
-    result = await client.batch("approve", timesheet_ids)
-    for ts_id in timesheet_ids:
-        ts = await client.get_timesheet(ts_id)
-        await _record(user, ts_id, "batch-approve", ts)
-    return {"result": result, "recorded": len(timesheet_ids)}
+    sheets = await client.get_timesheets(ids)
+    result = await client.batch("approve", ids, timesheets=sheets)
+    by_id = {int(t["Id"]): t for t in sheets}
+    for ts_id in ids:
+        await _record(user, ts_id, "batch-approve", by_id.get(ts_id))
+    return {"result": result, "recorded": len(ids)}
 
 
 @_transactional_tool()
