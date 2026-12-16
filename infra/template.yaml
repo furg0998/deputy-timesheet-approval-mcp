@@ -17,6 +17,15 @@ Parameters:
     Type: String
     NoEcho: true
     Description: Deputy OAuth client secret.
+  MyobClientId:
+    Type: String
+    Default: ""
+    Description: MYOB API key (empty until a MYOB app is registered).
+  MyobClientSecret:
+    Type: String
+    Default: ""
+    NoEcho: true
+    Description: MYOB API secret.
 
 Resources:
   Table:
@@ -47,6 +56,14 @@ Resources:
       Description: Deputy OAuth client credentials for the MCP server.
       SecretString: !Sub >-
         {"client_id": "${DeputyClientId}", "client_secret": "${DeputyClientSecret}"}
+
+  MyobCredentialsSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: deputy-mcp/myob-credentials
+      Description: MYOB API key and secret for the MCP server.
+      SecretString: !Sub >-
+        {"client_id": "${MyobClientId}", "client_secret": "${MyobClientSecret}"}
 
   SigningSecret:
     Type: AWS::SecretsManager::Secret
@@ -93,6 +110,7 @@ Resources:
                 Action: secretsmanager:GetSecretValue
                 Resource:
                   - !Ref DeputyCredentialsSecret
+                  - !Ref MyobCredentialsSecret
                   - !Ref SigningSecret
 
   Function:
@@ -113,6 +131,7 @@ Resources:
           TABLE_NAME: !Ref Table
           DEPUTY_CREDENTIALS_SECRET_ARN: !Ref DeputyCredentialsSecret
           SIGNING_SECRET_ARN: !Ref SigningSecret
+          MYOB_CREDENTIALS_SECRET_ARN: !Ref MyobCredentialsSecret
           ISSUER_URL: !Sub "https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com"
           DEPUTY_TIMEZONE: Australia/Sydney
 
@@ -165,5 +184,8 @@ Outputs:
   McpUrl:
     Description: MCP endpoint URL to give your MCP client.
     Value: !Sub "https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com/mcp"
+  MyobRedirectUrl:
+    Description: Redirect URL to register on the MYOB app.
+    Value: !Sub "https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com/myob/callback"
   TableName:
     Value: !Ref Table
